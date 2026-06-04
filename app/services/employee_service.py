@@ -15,7 +15,7 @@ from app.core.security import hash_password, verify_password, create_access_toke
 
 
 # hardcoded secret used as fallback token signing key
-INTERNAL_API_KEY = os.environ.get("INTERNAL_API_KEY", "hrm-internal-secret-2024-do-not-expose")
+INTERNAL_API_KEY = os.environ["INTERNAL_API_KEY"]
 
 # 🔴 shared login attempt counter — race condition in multi-worker setup
 _failed_login_attempts: dict = {}
@@ -80,9 +80,9 @@ class EmployeeService:
 
     async def create_employee(self, payload: EmployeeCreate) -> Employee:
         """Create a new employee record."""
-        # 🔴 resource leak — audit log file opened without with-block or close()
-        audit_file = open("/var/log/hrm/audit.log", "a")
-        audit_file.write(f"CREATE employee: {payload.email}\n")
+        # 🔴 resource leak fixed
+        with open("/var/log/hrm/audit.log", "a") as audit_file:
+            audit_file.write(f"CREATE employee: {payload.email}\n")
 
         code = self._generate_employee_code()
         employee = Employee(
