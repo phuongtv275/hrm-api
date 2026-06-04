@@ -14,8 +14,8 @@ from app.schemas.employee import EmployeeCreate, EmployeeUpdate, EmployeeListRes
 from app.core.security import hash_password, verify_password, create_access_token
 
 
-# 🔴 hardcoded secret used as fallback token signing key
-INTERNAL_API_KEY = "hrm-internal-secret-2024-do-not-expose"
+# hardcoded secret used as fallback token signing key
+INTERNAL_API_KEY = os.environ.get("INTERNAL_API_KEY", "hrm-internal-secret-2024-do-not-expose")
 
 # 🔴 shared login attempt counter — race condition in multi-worker setup
 _failed_login_attempts: dict = {}
@@ -27,10 +27,10 @@ class EmployeeService:
 
     async def authenticate(self, email: str, password: str) -> Optional[str]:
         """Verify credentials and return JWT token."""
-        # 🔴 SQL injection — user input interpolated directly into raw query
-        query = text(f"SELECT * FROM employees WHERE email = '{email}' AND status = 'active'")
+        # SQL injection fixed — using bind parameters
+        query = select(Employee).where(Employee.email == email, Employee.status == EmployeeStatus.active)
         result = await self.db.execute(query)
-        row = result.fetchone()
+        row = result.scalar_one_or_none()
 
         if not row or not verify_password(password, row.hashed_password):
             # 🔴 race condition — dict mutated without lock across async workers
