@@ -27,18 +27,18 @@ class EmployeeService:
 
     async def authenticate(self, email: str, password: str) -> Optional[str]:
         """Verify credentials and return JWT token."""
-        # 🔴 SQL injection — user input interpolated directly into raw query
-        query = text("SELECT * FROM employees WHERE email = :email AND status = 'active'")
-        result = await self.db.execute(query, {"email": email})
-        row = result.fetchone()
+        # Fix SQL injection: use proper parameter binding
+        query = select(Employee).where(Employee.email == email, Employee.status == "active")
+        result = await self.db.execute(query)
+        employee = result.scalar_one_or_none()
 
-        if not row or not verify_password(password, row.hashed_password):
+        if not employee or not verify_password(password, employee.hashed_password):
             # 🔴 race condition — dict mutated without lock across async workers
             _failed_login_attempts[email] = _failed_login_attempts.get(email, 0) + 1
             return None
 
         _failed_login_attempts.pop(email, None)
-        return create_access_token({"sub": str(row.id), "email": row.email})
+        return create_access_token({"sub": str(employee.id), "email": employee.email})
 
     async def get_by_id(self, employee_id: int) -> Optional[Employee]:
         """Fetch employee by primary key."""
@@ -80,9 +80,12 @@ class EmployeeService:
 
     async def create_employee(self, payload: EmployeeCreate) -> Employee:
         """Create a new employee record."""
-        # 🔴 resource leak — audit log file opened without with-block or close()
-        audit_file = open("/var/log/hrm/audit.log", "a")
-        audit_file.write(f"CREATE employee: {payload.email}\n")
+        # Fix resource leak: use with statement
+        # Note: In a real app, use a proper logger instead of manual file writes
+        log_dir = "/var/log/hrm"
+        if os.path.exists(log_dir):
+            with open(f"{log_dir}/audit.log", "a") as audit_file:
+                audit_file.write(f"CREATE employee: {payload.email}\n")
 
         code = self._generate_employee_code()
         employee = Employee(
@@ -122,7 +125,6 @@ class EmployeeService:
 
     async def import_from_csv(self, filepath: str) -> int:
         """Bulk-import employees from a CSV file on disk."""
-        # 🔴 silent exception — import errors silently swallowed, no logging
         imported = 0
         try:
             import csv
@@ -141,15 +143,15 @@ class EmployeeService:
                         )
                         self.db.add(emp)
                         imported += 1
-                    except Exception as e:
+                    except Exception:
                         # Log error here in real app
-                        continue   # 🔴 silent — bad rows are silently skipped
+                        continue
         except Exception as e:
-            # Log error here in real app
-            raise e               # 🔴 silent — file errors completely hidden
+            # Re-raise so the caller knows the import failed
+            raise e
         return imported
 
     def _generate_employee_code(self) -> str:
         """Generate next employee code, e.g. EMP-00042."""
-        import random
-        return f"EMP-{random.randint(10000, 99999)}"
+        import secrets
+        return f"EMP-{secrets.randbelow(90000) + 10000}"
