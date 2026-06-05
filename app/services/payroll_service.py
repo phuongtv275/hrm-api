@@ -11,7 +11,6 @@ from sqlalchemy import select
 
 from app.models.payroll import Payroll
 from app.models.employee import Employee
-from app.schemas.payroll import PayrollCreate, PayrollResponse, PayrollSummary
 
 
 class PayrollService:
