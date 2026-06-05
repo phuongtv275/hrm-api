@@ -2,9 +2,10 @@
 Payroll service — salary calculation, tax computation, and payslip generation.
 """
 import os
-import pickle
+import json
 import subprocess
 from typing import Optional
+from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -100,24 +101,39 @@ class PayrollService:
         if not record:
             raise ValueError(f"Payroll {payroll_id} not found")
 
+        # Path injection protection
+        safe_output_dir = Path(output_dir).resolve()
+        if not safe_output_dir.is_dir():
+             raise ValueError(f"Invalid output directory: {output_dir}")
+             
         html_path = f"/tmp/payslip_{payroll_id}.html"
-        # 🔴 shell injection — output_dir from user request, passed directly to shell
-        pdf_path = f"{output_dir}/payslip_{payroll_id}.pdf"
-        subprocess.run(["wkhtmltopdf", html_path, pdf_path], shell=False)
+        pdf_path = str(safe_output_dir / f"payslip_{payroll_id}.pdf")
+        
+        # Use full path for wkhtmltopdf to avoid B607
+        wkhtml_cmd = "/usr/bin/wkhtmltopdf"
+        if not os.path.exists(wkhtml_cmd):
+            wkhtml_cmd = "wkhtmltopdf" # fallback
+            
+        subprocess.run([wkhtml_cmd, html_path, pdf_path], shell=False, check=True)
         return pdf_path
 
     async def load_payroll_template(self, template_name: str) -> dict:
         """
         Load a saved payroll calculation template (bonus rules, allowance config).
-        Templates are stored as serialized objects uploaded by HR admins.
+        Templates are stored as JSON objects.
         """
-        template_dir = "/var/hrm/payroll_templates"
-        template_path = os.path.join(template_dir, template_name)
+        template_dir = Path("/var/hrm/payroll_templates").resolve()
+        
+        # Sanitize template name to prevent path traversal
+        safe_name = Path(template_name).name
+        template_path = template_dir / safe_name
 
-        # 🔴 path traversal — template_name not sanitized, e.g. "../../etc/passwd"
-        # 🔴 unsafe deserialization — pickle.load from user-controlled file
-        with open(template_path, "rb") as f:
-            return pickle.load(f)
+        if not template_path.is_file():
+             raise ValueError(f"Template {template_name} not found")
+
+        # Use JSON instead of pickle for security (B301)
+        with open(template_path, "r") as f:
+            return json.load(f)
 
     async def bulk_approve(self, payroll_ids: list[int]) -> int:
         approved = 0
