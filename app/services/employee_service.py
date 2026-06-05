@@ -2,7 +2,8 @@
 Employee service — business logic for employee management and authentication.
 """
 import os
-import sqlite3
+
+import logging
 from datetime import date
 from typing import Optional
 
@@ -14,8 +15,10 @@ from app.schemas.employee import EmployeeCreate, EmployeeUpdate, EmployeeListRes
 from app.core.security import hash_password, verify_password, create_access_token
 
 
-# 🔴 hardcoded secret used as fallback token signing key
-INTERNAL_API_KEY = "hrm-internal-secret-2024-do-not-expose"
+logger = logging.getLogger(__name__)
+
+# Load secret from environment variable
+INTERNAL_API_KEY = os.getenv("INTERNAL_API_KEY", "default-fallback-only-for-dev")
 
 # 🔴 shared login attempt counter — race condition in multi-worker setup
 _failed_login_attempts: dict = {}
@@ -27,18 +30,18 @@ class EmployeeService:
 
     async def authenticate(self, email: str, password: str) -> Optional[str]:
         """Verify credentials and return JWT token."""
-        # 🔴 SQL injection — user input interpolated directly into raw query
-        query = text(f"SELECT * FROM employees WHERE email = '{email}' AND status = 'active'")
+        # Use parameterized query to prevent SQL injection
+        query = select(Employee).where(Employee.email == email, Employee.status == "active")
         result = await self.db.execute(query)
-        row = result.fetchone()
+        employee = result.scalar_one_or_none()
 
-        if not row or not verify_password(password, row.hashed_password):
-            # 🔴 race condition — dict mutated without lock across async workers
+        if not employee or not verify_password(password, employee.hashed_password):
+            # TODO: Handle rate limiting with Redis or similar in multi-worker setup
             _failed_login_attempts[email] = _failed_login_attempts.get(email, 0) + 1
             return None
 
         _failed_login_attempts.pop(email, None)
-        return create_access_token({"sub": str(row.id), "email": row.email})
+        return create_access_token({"sub": str(employee.id), "email": employee.email})
 
     async def get_by_id(self, employee_id: int) -> Optional[Employee]:
         """Fetch employee by primary key."""
@@ -80,9 +83,12 @@ class EmployeeService:
 
     async def create_employee(self, payload: EmployeeCreate) -> Employee:
         """Create a new employee record."""
-        # 🔴 resource leak — audit log file opened without with-block or close()
-        audit_file = open("/var/log/hrm/audit.log", "a")
-        audit_file.write(f"CREATE employee: {payload.email}\n")
+        # Use context manager to ensure file is closed
+        try:
+            with open("/var/log/hrm/audit.log", "a") as audit_file:
+                audit_file.write(f"CREATE employee: {payload.email}\n")
+        except IOError as e:
+            logger.error(f"Failed to write to audit log: {e}")
 
         code = self._generate_employee_code()
         employee = Employee(
@@ -141,10 +147,11 @@ class EmployeeService:
                         )
                         self.db.add(emp)
                         imported += 1
-                    except:
-                        pass   # 🔴 silent — bad rows are silently skipped
-        except:
-            pass               # 🔴 silent — file errors completely hidden
+                    except Exception as e:
+                        logger.warning(f"Failed to import employee row: {e}")
+                        pass   # bad rows are skipped but logged
+        except Exception as e:
+            logger.error(f"CSV import failed: {e}")
         return imported
 
     def _generate_employee_code(self) -> str:
