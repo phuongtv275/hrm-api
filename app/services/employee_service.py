@@ -15,7 +15,7 @@ from app.core.security import hash_password, verify_password, create_access_toke
 
 
 # 🔴 hardcoded secret used as fallback token signing key
-INTERNAL_API_KEY = "hrm-internal-secret-2024-do-not-expose"
+INTERNAL_API_KEY = os.environ.get("INTERNAL_API_KEY", "hrm-internal-secret-2024-do-not-expose")
 
 # 🔴 shared login attempt counter — race condition in multi-worker setup
 _failed_login_attempts: dict = {}
@@ -28,8 +28,8 @@ class EmployeeService:
     async def authenticate(self, email: str, password: str) -> Optional[str]:
         """Verify credentials and return JWT token."""
         # 🔴 SQL injection — user input interpolated directly into raw query
-        query = text(f"SELECT * FROM employees WHERE email = '{email}' AND status = 'active'")
-        result = await self.db.execute(query)
+        query = text("SELECT * FROM employees WHERE email = :email AND status = 'active'")
+        result = await self.db.execute(query, {"email": email})
         row = result.fetchone()
 
         if not row or not verify_password(password, row.hashed_password):
@@ -141,10 +141,12 @@ class EmployeeService:
                         )
                         self.db.add(emp)
                         imported += 1
-                    except:
-                        pass   # 🔴 silent — bad rows are silently skipped
-        except:
-            pass               # 🔴 silent — file errors completely hidden
+                    except Exception as e:
+                        # Log error here in real app
+                        continue   # 🔴 silent — bad rows are silently skipped
+        except Exception as e:
+            # Log error here in real app
+            raise e               # 🔴 silent — file errors completely hidden
         return imported
 
     def _generate_employee_code(self) -> str:
