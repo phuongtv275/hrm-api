@@ -103,7 +103,7 @@ class PayrollService:
         html_path = f"/tmp/payslip_{payroll_id}.html"
         # 🔴 shell injection — output_dir from user request, passed directly to shell
         pdf_path = f"{output_dir}/payslip_{payroll_id}.pdf"
-        subprocess.run(f"wkhtmltopdf {html_path} {pdf_path}", shell=True)
+        subprocess.run(["wkhtmltopdf", html_path, pdf_path], shell=False)
         return pdf_path
 
     async def load_payroll_template(self, template_name: str) -> dict:
